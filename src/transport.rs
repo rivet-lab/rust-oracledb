@@ -142,10 +142,16 @@ impl LowLevelTransport {
     }
 
     /// Reads bytes from the low level transport and returns the number of
-    /// bytes read.
+    /// bytes read. A read interrupted by a signal is repeated; rustls does so
+    /// itself.
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
-            Self::Tcp(s) => s.read(buf),
+            Self::Tcp(s) => loop {
+                match s.read(buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    result => break result,
+                }
+            },
             Self::Tls(s) => s.read(buf),
         }
     }

@@ -320,3 +320,24 @@ fn test_2011() -> Result<(), oracledb::Error> {
     assert_eq!(row.get::<&str>(1)?, test_config.user.to_uppercase());
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[rstest]
+/// Tests that a call with a timeout survives a signal that interrupts the
+/// read of its response (the process is stopped and continued).
+fn test_2012(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    conn.set_call_timeout(Some(Duration::from_secs(30)))?;
+    let pid = std::process::id();
+    let mut signals = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("sleep 1; kill -STOP {pid}; sleep 1; kill -CONT {pid}"))
+        .spawn()
+        .expect("sh must be available");
+    let result = conn.execute("begin dbms_session.sleep(3); end;", &[]);
+    assert!(signals.wait().expect("sh must finish").success());
+    result?;
+
+    let row = conn.query_row("select 2012 from dual", &[])?;
+    assert_eq!(row.get::<i32>(0)?, 2012);
+    Ok(())
+}

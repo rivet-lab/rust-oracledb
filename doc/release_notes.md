@@ -7,6 +7,9 @@
     ([issue 110](https://github.com/oracle/rust-oracledb/issues/110)).
 1.  Fixed bug that prevented use of hyphens in service names and instance names
     ([issue 115](https://github.com/oracle/rust-oracledb/issues/115)).
+1.  Fixed bug that caused a call with a timeout to fail when a signal
+    interrupted the read of its response
+    ([issue 120](https://github.com/oracle/rust-oracledb/issues/120)).
 
 
 ## rust-oracledb 26.0.0-beta.7 (December 17, 2026)
