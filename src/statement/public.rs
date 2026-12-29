@@ -125,6 +125,11 @@ impl Statement {
         self.statement.options()
     }
 
+    /// Returns the statement options for changing.
+    pub(crate) fn options_mut(&mut self) -> &mut super::StatementOptions {
+        self.statement.options_mut()
+    }
+
     /// Returns the bind names used by the statement.
     pub fn bind_names(&self) -> &[String] {
         self.statement.bind_names()

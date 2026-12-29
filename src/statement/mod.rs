@@ -321,6 +321,11 @@ impl CachedStatement {
         &self.options
     }
 
+    /// Returns the statement options for changing.
+    pub(crate) fn options_mut(&mut self) -> &mut StatementOptions {
+        &mut self.options
+    }
+
     /// Returns a reference to the metadata for out variables.
     pub(crate) fn out_metadata(&self) -> &[Metadata] {
         &self.out_metadata

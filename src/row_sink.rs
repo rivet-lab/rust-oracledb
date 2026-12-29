@@ -28,6 +28,7 @@
 // Defines the enumeration used for processing row data from the database.
 //-----------------------------------------------------------------------------
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use crate::client::Client;
@@ -135,6 +136,16 @@ pub(crate) trait RowSink {
     /// Performs any necessary cleanup.
     fn cleanup(&mut self, _client: &mut Client) {}
 
+    /// The bytes of a response to receive before its rows are handed on.
+    fn portion(&self) -> Option<usize> {
+        None
+    }
+
+    /// Hands on the rows of the response received so far.
+    fn hand_on(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Lookup a database object type by name and return it.
     fn lookup_db_object_type(
         &mut self,
@@ -211,8 +222,8 @@ impl DefaultRowSink {
     ) -> Result<Vec<Row>, Error> {
         if end_of_fetch {
             self.last_row = None;
-        } else {
-            self.last_row = self.rows.last().cloned();
+        } else if let Some(last) = self.rows.last() {
+            self.last_row = Some(last.clone());
         }
         let metadata = self.core.metadata.as_ref().unwrap();
         if !self.pending_values.is_empty() {
@@ -320,6 +331,85 @@ impl RowSink for DefaultRowSink {
         end_of_fetch: bool,
     ) -> Result<Vec<Row>, Error> {
         self.take_rows(client_ref, end_of_fetch)
+    }
+}
+
+/// Receives rows while the response that carries them is still arriving.
+pub type RowConsumer<'a> = dyn FnMut(Vec<Row>) -> ControlFlow<()> + 'a;
+
+/// Row sink that hands rows to a consumer a portion of the response at a time.
+pub(crate) struct StreamRowSink<'a, 'b> {
+    pub(crate) inner: &'a mut DefaultRowSink,
+    pub(crate) client_ref: ClientRef,
+    pub(crate) portion: usize,
+    pub(crate) consumer: &'a mut RowConsumer<'b>,
+    pub(crate) stopped: bool,
+}
+
+impl RowSink for StreamRowSink<'_, '_> {
+    fn cleanup(&mut self, client: &mut Client) {
+        RowSink::cleanup(self.inner, client);
+    }
+
+    fn portion(&self) -> Option<usize> {
+        Some(self.portion)
+    }
+
+    fn hand_on(&mut self) -> Result<(), Error> {
+        let rows = self.inner.take_rows(&self.client_ref, false)?;
+        if rows.is_empty() || (self.consumer)(rows).is_continue() {
+            return Ok(());
+        }
+        self.stopped = true;
+        Err(Error::internal_error("the consumer of the rows stopped"))
+    }
+
+    fn lookup_db_object_type(
+        &mut self,
+        client: &Client,
+        identity: DbObjectTypeIdentity,
+    ) -> Arc<DbObjectType> {
+        self.inner.lookup_db_object_type(client, identity)
+    }
+
+    fn populate_pending_db_object_types(
+        &mut self,
+        client: &mut Client,
+        client_ref: &ClientRef,
+    ) -> Result<(), Error> {
+        self.inner.populate_pending_db_object_types(client, client_ref)
+    }
+
+    fn process_row(
+        &mut self,
+        client: &Client,
+        data: &mut Vec<WireValue<'_>>,
+    ) -> Result<(), Error> {
+        self.inner.process_row(client, data)
+    }
+
+    fn put_row_data_buffer(&mut self, data: Vec<WireValue<'_>>) {
+        self.inner.put_row_data_buffer(data);
+    }
+
+    fn requires_metadata(&self) -> bool {
+        self.inner.requires_metadata()
+    }
+
+    fn set_metadata(&mut self, metadata: &[Metadata]) -> Result<(), Error> {
+        self.inner.set_metadata(metadata)
+    }
+
+    fn take_row_data_buffer(&mut self) -> Vec<WireValue<'static>> {
+        self.inner.take_row_data_buffer()
+    }
+
+    fn take_rows(
+        &mut self,
+        client_ref: &ClientRef,
+        end_of_fetch: bool,
+    ) -> Result<Vec<Row>, Error> {
+        self.inner.take_rows(client_ref, end_of_fetch)
     }
 }
 

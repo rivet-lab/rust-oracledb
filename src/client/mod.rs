@@ -185,12 +185,17 @@ impl Client {
     /// continue receiving packets until the end of the response has been
     /// received; otherwise, it will return immediately after a single data
     /// packet has been received (which may or may not be the entire response).
+    /// With a portion it also returns once that many bytes have been received.
     fn receive_packets(
         &mut self,
         buf: &mut Vec<u8>,
         resp: &mut Response,
+        portion: Option<usize>,
     ) -> Result<(), Error> {
         let supports_end_of_response = self.supports_end_of_response();
+        let enough = portion.map_or(usize::MAX, |p| {
+            buf.len().saturating_add(p.max(buf.len()))
+        });
         loop {
             match self.transport.receive_packet() {
                 Ok(packet) => match packet.packet_type() {
@@ -211,6 +216,7 @@ impl Client {
                         resp.add_packet(&packet);
                         if !supports_end_of_response
                             || packet.has_end_of_response()
+                            || buf.len() >= enough
                         {
                             break;
                         }
@@ -253,14 +259,23 @@ impl Client {
         row_sink: &mut impl RowSink,
     ) -> Result<Response, Error> {
         let mut resp = Response::new();
-        self.receive_packets(buf, &mut resp)?;
+        let portion = row_sink.portion();
+        self.receive_packets(buf, &mut resp, portion)?;
         message.pre_deserialize(self, &mut resp);
         let mut reader = ReadBuffer::new(buf);
         while let Err(e) =
             message.deserialize(self, &mut resp, &mut reader, row_sink)
         {
             if e.is_out_of_data() {
-                self.receive_packets(buf, &mut resp)?;
+                if portion.is_some() {
+                    if let Err(stopped) = row_sink.hand_on() {
+                        return self
+                            .recover_from_error(stopped, buf, &mut resp)
+                            .map(|()| resp);
+                    }
+                    buf.drain(..resp.forget_read());
+                }
+                self.receive_packets(buf, &mut resp, portion)?;
                 reader = ReadBuffer::new(buf);
                 resp.restore_buf_pos(&mut reader);
                 continue;
@@ -271,7 +286,7 @@ impl Client {
             buf.clear();
             resp.reset();
             self.send_message(&mut FlushOutBindsMessage)?;
-            self.receive_packets(buf, &mut resp)?;
+            self.receive_packets(buf, &mut resp, None)?;
             let mut reader = ReadBuffer::new(buf);
             message.deserialize(self, &mut resp, &mut reader, row_sink)?;
         }

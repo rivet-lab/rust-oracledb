@@ -396,6 +396,11 @@ impl Response {
         self.saved_buf_pos = 0;
     }
 
+    /// The bytes before the saved location, which starts the buffer from now on.
+    pub(crate) fn forget_read(&mut self) -> usize {
+        std::mem::take(&mut self.saved_buf_pos)
+    }
+
     /// Restores the location in the buffer after needing to restart the
     /// deserialization process.
     pub(crate) fn restore_buf_pos(&self, buf: &mut ReadBuffer) {

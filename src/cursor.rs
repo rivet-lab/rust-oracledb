@@ -38,7 +38,9 @@ use crate::metadata::Metadata;
 use crate::response::Response;
 use crate::row::Row;
 use crate::row_sink::DefaultRowSink;
+use crate::row_sink::RowConsumer;
 use crate::row_sink::RowSink;
+use crate::row_sink::StreamRowSink;
 use crate::statement::Statement;
 
 /// Represents a set of rows retrieved from the database by calling
@@ -108,9 +110,50 @@ impl Cursor {
         })
     }
 
+    /// Sets the number of rows the following fetches ask for. The rows that
+    /// came with the execution are not affected.
+    pub fn set_fetch_array_size(&mut self, value: u32) {
+        self.statement.options_mut().set_fetch_array_size(value);
+    }
+
     /// Returns the metadata of the columns associated with the cursor.
     pub fn columns(&self) -> &[Metadata] {
         self.row_sink.get_metadata()
+    }
+
+    /// Hands the remaining rows to the consumer while the responses that
+    /// carry them are still arriving, about `portion` bytes at a time, so that
+    /// the memory used does not depend on the fetch array size. When the
+    /// consumer breaks, the fetch is interrupted, the remaining rows are
+    /// dropped and the connection stays usable. The consumer must not use the
+    /// connection of the cursor.
+    pub fn stream(
+        &mut self,
+        portion: usize,
+        consumer: &mut RowConsumer<'_>,
+    ) -> Result<(), Error> {
+        loop {
+            let rows: Vec<Row> = self.rows.drain(..).collect();
+            if !rows.is_empty() && consumer(rows).is_break() {
+                self.end_of_fetch = true;
+            }
+            if self.end_of_fetch {
+                return Ok(());
+            }
+            let mut sink = StreamRowSink {
+                inner: &mut self.row_sink,
+                client_ref: self.statement.client_ref().clone(),
+                portion,
+                consumer: &mut *consumer,
+                stopped: false,
+            };
+            let result = self.statement.fetch(&mut sink);
+            if sink.stopped {
+                self.end_of_fetch = true;
+                return Ok(());
+            }
+            self.set_from_response(result?)?;
+        }
     }
 
     /// Returns the sql associated with the cursor.
