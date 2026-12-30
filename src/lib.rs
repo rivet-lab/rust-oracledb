@@ -1,5 +1,6 @@
 //-----------------------------------------------------------------------------
 // Copyright (c) 2026, Oracle and/or its affiliates.
+// Changed in the rivet-oracledb fork, see README.md.
 //
 // This software is dual-licensed to you under the Universal Permissive License
 // (UPL) 1.0 as shown at https://oss.oracle.com/licenses/upl and Apache License
@@ -29,7 +30,6 @@
 //-----------------------------------------------------------------------------
 
 #![crate_type = "lib"]
-#![crate_name = "oracledb"]
 #![forbid(unsafe_code)]
 
 // deliberately restrict compilation to 64-bit architectures so that usize and

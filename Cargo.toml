@@ -23,12 +23,14 @@
 # -----------------------------------------------------------------------------
 
 [package]
-name = "oracledb"
+name = "rivet-oracledb"
 version = "26.0.0-beta.7"
 authors = ["Oracle and/or its affiliates"]
 keywords = ["oracle", "database"]
-description = "Lightweight driver for Oracle Database"
-repository = "https://github.com/oracle/rust-oracledb"
+description = "Unofficial fork of Oracle's rust-oracledb driver that hands rows on while their response arrives; made for rivet"
+repository = "https://github.com/rivet-lab/rust-oracledb"
+readme = "README.md"
+include = ["/src/**", "/doc/**", "/LICENSE.txt", "/NOTICE.txt", "/README.md"]
 license = "UPL-1.0 OR Apache-2.0"
 edition = "2024"
 rust-version = "1.89"
@@ -61,6 +63,7 @@ whoami = "2.1.3"
 rstest = "0.29.1"
 
 [lib]
+name = "oracledb"
 doctest = false
 
 [[example]]

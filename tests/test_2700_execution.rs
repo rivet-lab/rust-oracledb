@@ -27,6 +27,7 @@
 //-----------------------------------------------------------------------------
 
 use std::io::Read;
+use std::ops::ControlFlow;
 
 mod common;
 
@@ -909,5 +910,90 @@ fn test_2732(
         assert_eq!(bytes, [count]);
     }
     assert_eq!(count, 250);
+    Ok(())
+}
+
+/// Creates a table of 3,000 rows whose text values repeat, are NULL, or are
+/// longer than one packet.
+fn create_stream_table<'a>(
+    conn: &'a oracledb::Connection,
+    name: &'a str,
+) -> Result<common::TableGuard<'a>, oracledb::Error> {
+    let guard = common::create_table(
+        conn,
+        name,
+        "id number primary key, repeated varchar2(30), doc clob",
+    )?;
+    conn.execute(
+        &format!(
+            "insert into {name} select level, 'group ' || trunc(level / 100),
+             case mod(level, 7) when 0 then null
+             when 1 then to_clob(rpad('x', 4000, 'y')) || rpad('z', 4000, level)
+                 || rpad('q', 4000, 'w')
+             else to_clob('doc ' || level) end
+             from dual connect by level <= 3000"
+        ),
+        &[],
+    )?;
+    conn.commit()?;
+    Ok(guard)
+}
+
+type StreamRow = (i64, Option<String>, Option<String>);
+
+/// Returns the values of a row of the table made for the stream tests.
+fn stream_row(row: &oracledb::Row) -> Result<StreamRow, oracledb::Error> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
+#[rstest]
+/// Tests that a stream hands on the rows an iterator returns, in the same
+/// order and in more than one portion for each fetch.
+fn test_2733(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let _guard = create_stream_table(&conn, "test_2733")?;
+    let sql = "select id, repeated, doc from test_2733 order by id";
+    let expected = conn
+        .query(sql, &[])?
+        .map(|row| stream_row(&row?))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut cursor = conn.query(sql, &[])?;
+    cursor.set_fetch_array_size(3000);
+    let mut portions = 0;
+    let mut rows = Vec::new();
+    cursor.stream(32 * 1024, &mut |portion| {
+        portions += 1;
+        rows.extend(portion.iter().map(stream_row));
+        ControlFlow::Continue(())
+    })?;
+    let rows = rows.into_iter().collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(rows.len(), 3000);
+    assert!(rows == expected);
+    assert!(portions > 10, "{portions} portions");
+    Ok(())
+}
+
+#[rstest]
+/// Tests that a consumer that breaks in the middle of a response ends the
+/// stream and leaves the connection usable.
+fn test_2734(conn: oracledb::Connection) -> Result<(), oracledb::Error> {
+    let _guard = create_stream_table(&conn, "test_2734")?;
+    for _ in 0..3 {
+        let mut cursor =
+            conn.query("select id, repeated, doc from test_2734", &[])?;
+        cursor.set_fetch_array_size(3000);
+        let mut seen = 0;
+        cursor.stream(32 * 1024, &mut |portion| {
+            seen += portion.len();
+            if seen > 200 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })?;
+        assert!(seen > 200 && seen < 3000, "{seen} rows");
+        assert!(cursor.next().is_none());
+        let row = conn.query_row("select count(*) from test_2734", &[])?;
+        assert_eq!(row.get::<i64>(0)?, 3000);
+    }
     Ok(())
 }
